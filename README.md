@@ -1,48 +1,89 @@
-# Secure Event Ticketing Platform (Sample DevSecOps Project)
+# Secure Event Ticketing Platform — DevSecOps projekt
 
-Ovaj repozitorij je referentni uzorak aplikacije za kolegij **Uvod u DevOps - DevSecOps**.
-Prikazuje cijeli tok: lokalni razvoj kroz Compose i produkcijski deployment kroz Kubernetes manifeste.
+Aplikacija za kupnju karata za evente, izgrađena kroz DevOps/DevSecOps ciklus:
+kontejnerizacija, lokalni razvoj kroz Docker Compose, sigurnosno skeniranje slika
+i (u 2. dijelu) orkestracija na Kubernetesu.
 
 ## Arhitektura
 
-- `frontend` - web UI za pregled evenata i kupnju karata
-- `api` - REST API za evente, narudzbe i health provjere
-- `worker` - pozadinska obrada queue poruka
-- `postgres` - trajna pohrana narudzbi
-- `redis` - queue/cache sloj
+| Servis | Tehnologija | Port | Uloga |
+|---|---|---|---|
+| frontend | Node.js/Express | 3000 | Web UI za kupnju karata |
+| api | Node.js/Express | 8080 | REST API (events, tickets, orders, healthz) |
+| worker | Node.js | — | Pozadinska obrada narudžbi s Redis queuea |
+| postgres | PostgreSQL 16 | 5432 | Perzistentna baza podataka |
+| redis | Redis 7 | 6379 | Queue za asinkronu obradu narudžbi |
 
-### Brza validacija funkcionalnosti
+Tok podataka: **frontend → api → Redis queue → worker → PostgreSQL**
 
-1. Health API:
-   ```bash
-   curl http://localhost:8080/healthz
-   curl http://localhost:8080/readyz
-   ```
-2. Dohvati evente:
-   ```bash
-   curl http://localhost:8080/events
-   ```
-3. Posalji narudzbu:
-   ```bash
-   curl -X POST http://localhost:8080/tickets/purchase \
-     -H "Content-Type: application/json" \
-     -d '{"eventId":"evt-1001","customerEmail":"student@example.com","quantity":2}'
-   ```
-4. Provjeri obradene narudzbe:
-   ```bash
-   curl http://localhost:8080/tickets/orders
-   ```
-5. UI:
-   - Otvori `http://localhost:3000`
+## Preduvjeti
 
-## Sigurnosni elementi
+- Docker Desktop (s uključenim WSL2 backendom na Windowsima)
+- Git
 
-- Multi-stage Docker build i non-root runtime korisnik
-- Secret + ConfigMap odvojena konfiguracija
-- Liveness/Readiness probe
-- Resource requests/limits
-- ServiceAccount + RBAC
-- NetworkPolicy segmentacija
-- Trivy skeniranje slika u CI pipelineu
+## Pokretanje — lokalni razvoj
 
-Detalji skeniranja: `docs/security/image-scan-report.md`
+1. Kloniraj repozitorij i uđi u folder:
+   \`\`\`
+   git clone https://github.com/matej-basic/devops-project-app.git
+   cd devops-project-app
+   \`\`\`
+
+2. Napravi lokalni `.env` fajl iz predloška:
+   \`\`\`
+   cp .env.example .env
+   \`\`\`
+   (na Windows PowerShellu: `Copy-Item .env.example .env`)
+
+3. Pokreni cijeli stack jednom naredbom:
+   \`\`\`
+   docker compose up --build
+   \`\`\`
+
+   Ovo builda sve tri aplikacijske slike i pokreće ih zajedno s PostgreSQL-om i Redisom.
+   Postgres podaci se čuvaju u named volumeu (`postgres_data`), pa preživljavaju restart.
+
+4. Zaustavljanje stacka:
+   \`\`\`
+   docker compose down
+   \`\`\`
+   (dodaj `-v` ako želiš obrisati i volume s podacima baze: `docker compose down -v`)
+
+## Validacija funkcionalnosti
+
+Nakon `docker compose up --build`, provjeri:
+
+- **Health check:** `GET http://localhost:8080/healthz` → `{"status":"ok","service":"api"}`
+- **UI:** otvori `http://localhost:3000`, odaberi event, upiši email i količinu, klikni Purchase
+- **Provjera narudžbe:** `GET http://localhost:8080/tickets/orders` → status narudžbe treba
+  biti `"processed"` (dokaz da je worker uspješno pokupio poruku s queuea i zapisao je u bazu)
+
+## Hot-reload za razvoj
+
+Svaki servis mounta svoj `src` folder kao volume u compose.yaml, pa se promjene u kodu
+odmah vide unutar kontejnera (potreban je restart procesa unutar kontejnera ili
+`nodemon`, koji je već postavljen kao dev dependency).
+
+## Sigurnost
+
+Sve tri kontejnerske slike su izgrađene s:
+- multi-stage buildom (odvojen build i runtime stage)
+- minimalnom Alpine bazom
+- non-root korisnikom (`USER node`)
+- uklonjenim nepotrebnim npm/yarn alatima iz runtime slike
+
+Detaljni rezultati sigurnosnog skeniranja (Trivy) nalaze se u [`SECURITY.md`](./SECURITY.md).
+
+## Struktura projekta
+
+\`\`\`
+devops-project-app/
+├── api/                  # REST API servis
+├── frontend/             # Web UI servis
+├── worker/               # Pozadinski worker
+├── infra/postgres/       # SQL init skripta
+├── compose.yaml          # Docker Compose definicija svih servisa
+├── .env.example          # Predložak environment varijabli
+├── SECURITY.md            # Sigurnosno izvješće (Trivy skeniranje)
+└── README.md
+\`\`\`
